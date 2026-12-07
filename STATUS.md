@@ -34,6 +34,47 @@ tinha sido usado antes do teste, então provavelmente já haviam disparado e
 foram perdidos num `dmesg -c` anterior. Não é um problema; o resultado do
 `aireplay-ng` já é prova suficiente.
 
+## Gadget HID USB — resultado do teste incremental (`test-hid-v2.sh`)
+
+Log completo em `logs/test-hid-v2-results.txt`. Teste incremental (liga 1
+função HID por vez, com pausa pra conferir no Windows antes de ir pra
+próxima):
+
+| Fase | Funções ligadas | Resultado no Windows |
+|---|---|---|
+| A | teclado (hid.usb0) | **detectado e instalado** |
+| B | teclado + mouse | **ambos detectados** |
+| C | + consumer control (hid.usb2) | **falhou já na criação** — ver abaixo |
+| D | + system control (hid.usb3) | mesma falha |
+
+Teclado e mouse (as duas primeiras funções HID do gadget) funcionam de
+ponta a ponta — enumeram e o Windows instala o driver. A 3ª e a 4ª função
+(consumer control, system control) **nem chegam a ser criadas**: o próprio
+`mkdir functions/hid.usb2` (configfs) falha com `No such device`, antes de
+qualquer tentativa de bind no UDC. Isso acontece logo depois do
+`echo '' > UDC` (desligar) da fase anterior.
+
+Hipótese mais provável: limite de endpoints IN disponíveis no controlador
+USB `a600000.dwc3` deste SoC — cada função HID consome um endpoint de
+interrupção IN dedicado, e o gadget composto (Android + ADB + MTP, etc.)
+já usa vários antes mesmo de chegar nas funções HID extras. A pergunta do
+usuário no teste ("falta de sn ou identificação de barramento talvez?") é
+uma hipótese alternativa, mas menos provável, já que o erro ocorre na
+criação do nó em configfs (antes de qualquer string ser lida) e não no
+bind/enumeração.
+
+Não investigado ainda:
+- Confirmar via `dmesg` o motivo exato do ENODEV no momento do `mkdir`
+  (pode não aparecer nada, já que é um erro de configfs/kobject e não do
+  driver `dwc3` em si).
+- Testar se apenas 2 funções HID simultâneas é um teto rígido deste
+  controlador, ou se dá pra liberar endpoint reduzindo outras funções do
+  gadget padrão do Android antes do teste (ideia: desligar MTP/ADB
+  temporariamente e tentar de novo só com as 4 HID).
+- Testar a ordem invertida (criar as 4 funções HID todas de uma vez, antes
+  de qualquer bind) para ver se o problema é específico do ciclo
+  liga/desliga entre fases, e não da quantidade de funções em si.
+
 ## Pendências
 
 - **AWUS036NH**: testar quando o cabo OTG novo chegar. No teste anterior, o
